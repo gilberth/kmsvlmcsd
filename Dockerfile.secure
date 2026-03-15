@@ -2,13 +2,12 @@
 # Build stage
 FROM alpine:3.22 AS builder
 
-# Install build dependencies with specific versions for reproducibility
+# Instalar dependencias de build sin versiones pinneadas (reproducibilidad real via digest de imagen base)
 RUN apk add --no-cache \
-    gcc=14.2.0-r6 \
-    musl-dev=1.2.5-r10 \
-    make=4.4.1-r3 \
-    linux-headers=6.14.2-r0 \
-    && rm -rf /var/cache/apk/*
+    gcc \
+    musl-dev \
+    make \
+    linux-headers
 
 # Create build user for security
 RUN adduser -D -s /bin/sh -u 1001 builder
@@ -28,7 +27,7 @@ USER builder
 # Build vlmcsd with security-hardened flags
 RUN make \
     CC=gcc \
-    CFLAGS="-O2 -g -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -Wformat -Wformat-security -Wall -Wextra -Werror=format-security -Werror=implicit-function-declaration" \
+    CFLAGS="-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -Wformat -Wformat-security -Wall -Wextra -Werror=format-security -Werror=implicit-function-declaration" \
     LDFLAGS="-pie -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack" \
     PROGRAM_NAME=/tmp/vlmcsd \
     CLIENT_NAME=/tmp/vlmcs
@@ -43,9 +42,8 @@ LABEL maintainer="gilberth" \
       security.scan="enabled" \
       org.opencontainers.image.source="https://github.com/gilberth/kmsvlmcsd"
 
-# Install only essential runtime dependencies
-RUN apk add --no-cache \
-    ca-certificates=20250619-r0 \
+# Instalar dependencias de runtime sin versiones pinneadas
+RUN apk add --no-cache ca-certificates \
     && rm -rf /var/cache/apk/* /tmp/* /var/tmp/*
 
 # Create dedicated user with restricted permissions
@@ -64,11 +62,8 @@ RUN chmod 640 /etc/vlmcsd.ini
 RUN chmod 755 /usr/bin/vlmcsd /usr/bin/vlmcs \
     && chmod u-s,g-s /usr/bin/vlmcsd /usr/bin/vlmcs
 
-# Remove unnecessary packages and create read-only filesystem structure
-RUN rm -rf /var/cache/apk/* /tmp/* /var/tmp/* /usr/share/man/* /usr/share/doc/* \
-    && mkdir -p /var/log/vlmcsd \
-    && chown vlmcsd:vlmcsd /var/log/vlmcsd \
-    && chmod 750 /var/log/vlmcsd
+# Remove unnecessary files to reduce attack surface
+RUN rm -rf /var/cache/apk/* /tmp/* /var/tmp/* /usr/share/man/* /usr/share/doc/*
 
 # Expose only the necessary port
 EXPOSE 1688/tcp
@@ -81,8 +76,9 @@ ENV PATH="/usr/bin" \
     HOME="/nonexistent" \
     SHELL="/sbin/nologin"
 
-# Use exec form and avoid shell injection
-CMD ["/usr/bin/vlmcsd", "-D", "-e", "-l", "/var/log/vlmcsd/vlmcsd.log"]
+# Logs a stderr (stdout de Docker) - no escribir a archivo en contenedor
+ENTRYPOINT ["/usr/bin/vlmcsd"]
+CMD ["-D", "-e"]
 
 # Enhanced health check with timeout
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

@@ -2,7 +2,7 @@
 # Script de desinstalación de vlmcsd para Ubuntu
 # Uso: curl -fsSL https://raw.githubusercontent.com/gilberth/kmsvlmcsd/master/scripts/uninstall-ubuntu.sh | sudo bash
 
-set -e
+set -euo pipefail
 
 # Colores para output
 RED='\033[0;31m'
@@ -65,7 +65,7 @@ confirm_uninstall() {
     
     while true; do
         echo -n -e "${CYAN}¿Estás seguro de que quieres desinstalar vlmcsd? [y/N]: ${NC}"
-        read -r response
+        read -r response < /dev/tty || response=""
         case $response in
             [Yy]|[Yy][Ee][Ss]) 
                 log_info "Procediendo con la desinstalación..."
@@ -184,21 +184,41 @@ remove_user() {
 # Limpiar reglas de firewall
 cleanup_firewall() {
     log_info "Limpiando reglas de firewall..."
-    
+
+    # UFW
     if command -v ufw >/dev/null 2>&1; then
         if ufw status | grep -q "Status: active"; then
-            # Eliminar regla específica del puerto 1688
             ufw delete allow 1688/tcp >/dev/null 2>&1 || true
             log_success "Regla UFW para puerto 1688 eliminada"
         else
             log_info "UFW no está activo"
         fi
-    else
-        log_info "UFW no está instalado"
     fi
-    
-    # Nota sobre iptables
-    log_info "Nota: Si configuraste reglas iptables manualmente, elimínalas manualmente"
+
+    # iptables - eliminar todas las reglas del puerto 1688 agregadas por el instalador
+    if command -v iptables >/dev/null 2>&1; then
+        local removed=0
+        while iptables -D INPUT -p tcp --dport 1688 -j ACCEPT 2>/dev/null; do
+            removed=$((removed + 1))
+        done
+        if [ $removed -gt 0 ]; then
+            log_success "Reglas iptables eliminadas para puerto 1688 ($removed regla(s))"
+            # Guardar estado actualizado si existe el archivo
+            if [ -f /etc/iptables/rules.v4 ] && command -v iptables-save >/dev/null 2>&1; then
+                iptables-save > /etc/iptables/rules.v4 2>/dev/null || true
+                log_info "Reglas iptables guardadas"
+            fi
+        fi
+    fi
+
+    # firewalld
+    if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active firewalld >/dev/null 2>&1; then
+        if firewall-cmd --list-ports | grep -q "1688/tcp"; then
+            firewall-cmd --permanent --remove-port=1688/tcp >/dev/null 2>&1 && \
+                firewall-cmd --reload >/dev/null 2>&1 && \
+                log_success "Regla firewalld eliminada para puerto 1688"
+        fi
+    fi
 }
 
 # Verificar limpieza
@@ -230,7 +250,7 @@ verify_cleanup() {
     fi
     
     # Verificar puerto
-    if netstat -tlnp 2>/dev/null | grep -q ":1688 "; then
+    if ss -tlnp | grep -q ':1688 '; then
         ISSUES+=("Puerto 1688 aún está en uso")
     fi
     

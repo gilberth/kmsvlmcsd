@@ -53,9 +53,10 @@ EXPOSE 1688/tcp
 # Switch to non-root user
 USER vlmcsd
 
-# Set default command
-CMD ["/usr/bin/vlmcsd", "-D", "-e"]
+# Logs a stderr para que Docker los capture
+ENTRYPOINT ["/usr/bin/vlmcsd"]
+CMD ["-D", "-e"]
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD /usr/bin/vlmcs -l 3 localhost || exit 1
+    CMD /usr/bin/vlmcs -l 3 127.0.0.1 || exit 1

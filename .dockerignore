@@ -2,12 +2,13 @@
 .git
 .gitignore
 .gitmodules
+.github
 
-# Documentation
-README*
+# Documentation (no se necesita en la imagen)
+*.md
 man/
 
-# Build artifacts
+# Build artifacts (se recompila en el builder stage)
 bin/
 build/
 lib/
@@ -16,6 +17,11 @@ lib/
 *.so
 *.dll
 *.dylib
+
+# Scripts de instalacion (solo para bare-metal)
+scripts/
+debian/
+docker/
 
 # IDE and editor files
 .vscode/
@@ -26,14 +32,14 @@ lib/
 
 # OS generated files
 .DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
 Thumbs.db
 
-# Docker files (avoid recursion)
+# Docker files (evitar recursion)
 Dockerfile*
+!Dockerfile
+!Dockerfile.secure
 .dockerignore
-docker-compose.yml
+docker-compose*.yml
+
+# Claude
+CLAUDE.md

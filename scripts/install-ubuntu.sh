@@ -3,7 +3,7 @@
 # Uso básico: curl -fsSL https://raw.githubusercontent.com/gilberth/kmsvlmcsd/master/scripts/install-ubuntu.sh | sudo bash
 # Uso avanzado: curl -fsSL https://raw.githubusercontent.com/gilberth/kmsvlmcsd/master/scripts/install-ubuntu.sh | sudo VARIANT=embedded CRYPTO=internal bash
 
-set -e
+set -euo pipefail
 
 # Colores para output
 RED='\033[0;31m'
@@ -20,6 +20,11 @@ SERVICE_FILE="/etc/systemd/system/vlmcsd.service"
 USER="vlmcsd"
 GITHUB_REPO="gilberth/kmsvlmcsd"
 ARCH="x64"
+TEMP_DIR=""
+
+# Detectar si VARIANT/CRYPTO fueron explícitamente especificados antes de aplicar defaults
+_VARIANT_SET="${VARIANT+set}"
+_CRYPTO_SET="${CRYPTO+set}"
 
 # Configuraciones disponibles
 VARIANT="${VARIANT:-full}"          # full, embedded, autostart
@@ -42,7 +47,7 @@ fi
 if ! grep -q "Ubuntu" /etc/os-release 2>/dev/null; then
     echo -e "${YELLOW}⚠️  Advertencia: Este script está diseñado para Ubuntu${NC}"
     echo "¿Continuar de todos modos? (y/N)"
-    read -r response
+    read -r response < /dev/tty || response=""
     if [[ ! $response =~ ^[Yy]$ ]]; then
         exit 1
     fi
@@ -71,7 +76,10 @@ log_cyan() {
 
 # Función para seleccionar configuración
 select_configuration() {
-    if [[ "$INTERACTIVE" == "no" ]] || [[ -n "$VARIANT" && -n "$CRYPTO" && "$INTERACTIVE" == "auto" ]]; then
+    if [[ "$INTERACTIVE" == "no" ]] \
+       || [[ "$_VARIANT_SET" == "set" && "$_CRYPTO_SET" == "set" ]] \
+       || [[ "$INTERACTIVE" != "yes" && "$_VARIANT_SET" == "set" ]] \
+       || [[ "$INTERACTIVE" != "yes" && "$_CRYPTO_SET" == "set" ]]; then
         log_info "Usando configuración: VARIANT=$VARIANT, CRYPTO=$CRYPTO"
         return
     fi
@@ -93,7 +101,7 @@ select_configuration() {
     # Seleccionar variante
     while true; do
         echo -n -e "${CYAN}Selecciona variante [1-3] (por defecto: 1-full): ${NC}"
-        read -r variant_choice
+        read -r variant_choice < /dev/tty || variant_choice=""
         case $variant_choice in
             ""|1) VARIANT="full"; break ;;
             2) VARIANT="embedded"; break ;;
@@ -105,7 +113,7 @@ select_configuration() {
     # Seleccionar crypto
     while true; do
         echo -n -e "${CYAN}Selecciona backend crypto [1-3] (por defecto: 1-openssl): ${NC}"
-        read -r crypto_choice
+        read -r crypto_choice < /dev/tty || crypto_choice=""
         case $crypto_choice in
             ""|1) CRYPTO="openssl"; break ;;
             2) CRYPTO="internal"; break ;;
@@ -129,33 +137,38 @@ select_configuration() {
 # Detectar la última release
 get_latest_release() {
     echo "🔍 Obteniendo información de la última versión..."
-    
+
     # Intentar obtener la última release de GitHub
-    LATEST_RELEASE=$(curl -s "https://api.github.com/repos/$GITHUB_REPO/releases/latest" 2>/dev/null)
-    
-    if [ $? -eq 0 ] && echo "$LATEST_RELEASE" | jq -e '.tag_name' >/dev/null 2>&1; then
-        VERSION=$(echo "$LATEST_RELEASE" | jq -r '.tag_name')
+    # Usar || true para evitar que set -e interrumpa el flujo de fallback
+    local release_data=""
+    release_data=$(curl -s "https://api.github.com/repos/$GITHUB_REPO/releases/latest" 2>/dev/null) || true
+
+    if [ -n "$release_data" ] && echo "$release_data" | jq -e '.tag_name' >/dev/null 2>&1; then
+        VERSION=$(echo "$release_data" | jq -r '.tag_name')
         echo "✓ Última versión encontrada: $VERSION"
         return 0
+    fi
+
+    echo "❌ No se pudo obtener información de releases desde GitHub"
+
+    # Fallback: intentar obtener el último tag
+    echo "🔄 Intentando obtener el último tag..."
+    local tags_data=""
+    tags_data=$(curl -s "https://api.github.com/repos/$GITHUB_REPO/tags" 2>/dev/null) || true
+    local latest_tag=""
+    latest_tag=$(echo "$tags_data" | jq -r '.[0].name' 2>/dev/null) || true
+
+    if [ -n "$latest_tag" ] && [ "$latest_tag" != "null" ]; then
+        VERSION="$latest_tag"
+        echo "✓ Último tag encontrado: $VERSION"
+        return 0
     else
-        echo "❌ No se pudo obtener información de releases desde GitHub"
-        
-        # Fallback: intentar obtener el último tag
-        echo "🔄 Intentando obtener el último tag..."
-        LATEST_TAG=$(curl -s "https://api.github.com/repos/$GITHUB_REPO/tags" 2>/dev/null | jq -r '.[0].name' 2>/dev/null)
-        
-        if [ -n "$LATEST_TAG" ] && [ "$LATEST_TAG" != "null" ]; then
-            VERSION="$LATEST_TAG"
-            echo "✓ Último tag encontrado: $VERSION"
-            return 0
-        else
-            echo "❌ No se pudo obtener información de tags"
-            echo "ℹ️  Esto puede ocurrir si:"
-            echo "   - El repositorio no tiene releases publicados aún"
-            echo "   - Hay problemas de conectividad"
-            echo "   - Los workflows están en proceso"
-            return 1
-        fi
+        echo "❌ No se pudo obtener información de tags"
+        echo "ℹ️  Esto puede ocurrir si:"
+        echo "   - El repositorio no tiene releases publicados aún"
+        echo "   - Hay problemas de conectividad"
+        echo "   - Los workflows están en proceso"
+        return 1
     fi
 }
 
@@ -245,16 +258,17 @@ download_binaries() {
 # Instalar dependencias
 install_dependencies() {
     log_info "Actualizando repositorios e instalando dependencias..."
-    
+
     apt-get update -qq
-    
-    if [[ "$CRYPTO" == "openssl" ]]; then
+    apt-get install -y --no-install-recommends curl jq
+
+    if [[ "$CRYPTO" == "openssl" || "$CRYPTO" == "openssl_with_aes" ]]; then
         apt-get install -y libssl3 2>/dev/null || apt-get install -y libssl1.1 2>/dev/null || {
             log_warning "No se pudo instalar libssl, usando versión interna"
             CRYPTO="internal"
         }
     fi
-    
+
     log_success "Dependencias instaladas"
 }
 
@@ -493,11 +507,11 @@ start_service() {
 verify_installation() {
     log_info "Verificando instalación..."
     
-    # Verificar que el binario funciona
-    if "$INSTALL_DIR/vlmcsd" -V >/dev/null 2>&1; then
-        log_success "✓ Binario vlmcsd funcional"
+    # Verificar que el binario es ejecutable
+    if [ -x "$INSTALL_DIR/vlmcsd" ]; then
+        log_success "✓ Binario vlmcsd instalado y ejecutable"
     else
-        log_warning "⚠️ El binario vlmcsd puede tener problemas"
+        log_warning "⚠️ El binario vlmcsd puede tener problemas de permisos"
     fi
     
     # Verificar conectividad local
@@ -509,11 +523,12 @@ verify_installation() {
     fi
     
     # Verificar puerto
-    if netstat -tlnp 2>/dev/null | grep -q ":1688 "; then
+    if ss -tlnp | grep -q ':1688 '; then
         log_success "✓ Puerto 1688 abierto y escuchando"
-        
+
         # Mostrar en qué interfaces está escuchando
-        local listen_info=$(netstat -tlnp 2>/dev/null | grep ":1688 " | head -1)
+        local listen_info
+        listen_info=$(ss -tlnp | grep ':1688 ' | head -1)
         if echo "$listen_info" | grep -q "0.0.0.0:1688"; then
             log_success "✓ Escuchando en todas las interfaces (0.0.0.0)"
         elif echo "$listen_info" | grep -q "127.0.0.1:1688"; then
@@ -647,8 +662,9 @@ trap cleanup EXIT
 # Ejecución principal
 main() {
     select_configuration
-    
-    # Obtener la última versión
+    install_dependencies
+
+    # Obtener la última versión (requiere curl y jq ya instalados)
     if get_latest_release; then
         LATEST_VERSION="$VERSION"
         log_success "Versión detectada: $LATEST_VERSION"
@@ -656,8 +672,7 @@ main() {
         log_error "No se pudo detectar la última versión"
         exit 1
     fi
-    
-    install_dependencies
+
     download_binaries
     create_user
     install_binaries

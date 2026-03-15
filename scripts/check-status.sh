@@ -3,7 +3,7 @@
 # Script de verificación de estado de vlmcsd
 # Verifica el estado de workflows y releases en GitHub
 
-set -e
+set -euo pipefail
 
 # Colores para output
 GREEN='\033[0;32m'
