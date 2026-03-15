@@ -39,7 +39,7 @@ docker ps
 docker logs vlmcsd
 
 # Probar el servidor
-docker exec vlmcsd /usr/bin/vlmcs -v localhost
+docker exec vlmcsd /usr/bin/vlmcs -v 127.0.0.1
 ```
 
 ---
@@ -58,7 +58,6 @@ docker run -d   --name vlmcsd   --restart unless-stopped   -p 1688:1688   ghcr.i
 Archivo `docker-compose.yml`:
 
 ```yaml
-version: "3.8"
 services:
   vlmcsd:
     image: ghcr.io/gilberth/kms:latest
@@ -125,7 +124,7 @@ docker rm vlmcsd           # Eliminar
 ## 🔍 Pruebas y Monitoreo
 
 ```bash
-docker exec vlmcsd /usr/bin/vlmcs -v localhost
+docker exec vlmcsd /usr/bin/vlmcs -v 127.0.0.1
 vlmcs -v TU_IP_SERVIDOR
 telnet TU_IP_SERVIDOR 1688
 ```
@@ -168,7 +167,7 @@ Este proyecto incluye workflows de GitHub Actions que compilan automáticamente 
 
 #### Características del Workflow
 
-- **Múltiples variantes**: `full`, `embedded`, `minimum`
+- **Múltiples variantes**: `full`, `embedded`, `autostart`
 - **Backends crypto**: `internal`, `openssl`, `openssl_with_aes`
 - **Pruebas automáticas**: Verificación de funcionalidad
 - **Artefactos**: Binarios empaquetados con script de instalación
@@ -234,13 +233,13 @@ sudo journalctl -u vlmcsd -f    # Ver logs
 vlmcs -v localhost              # Probar funcionamiento
 ```
 
-### �️ Desinstalación
+### Desinstalación
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gilberth/kmsvlmcsd/master/scripts/uninstall-ubuntu.sh | sudo bash
 ```
 
-### �📋 Configuración
+### Configuración
 
 - **Archivo de configuración**: `/etc/vlmcsd/vlmcsd.ini`
 - **Logs**: `/var/log/vlmcsd.log` o `journalctl -u vlmcsd`
